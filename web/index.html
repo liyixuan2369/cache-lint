@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cache-lint · 试试你的 prompt 前缀值多少钱</title>
+<meta name="description" content="把 system prompt 和工具定义贴进来，看清前缀里哪一段每次调用都不同、导致缓存失效，以及一个月多付多少钱。全部在浏览器本地计算。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="glow" aria-hidden="true"></div>
+
+<header class="site-head">
+  <div class="head-inner">
+    <div class="brand-row">
+      <span class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">cache-lint</span>
+      </span>
+      <span class="brand-version" id="version-chip">v0.1.0</span>
+      <span class="brand-tag">浏览器试玩版</span>
+    </div>
+
+    <h1 class="headline">你的 prompt 每次都在变的地方，就是<span class="hl">钱漏掉</span>的地方</h1>
+    <p class="subline">
+      把 system prompt 和工具定义贴进来。它会指出前缀里哪一段每次调用都不一样，
+      从那一段往后，内容都命中不了 prompt 缓存，每个请求按全价重算。
+    </p>
+  </div>
+</header>
+
+<main class="layout">
+
+  <!-- ── 左：输入 ────────────────────────────────────────────── -->
+  <section class="panel panel-input" aria-labelledby="input-title">
+    <div class="panel-head">
+      <h2 class="panel-title" id="input-title">贴一份配置</h2>
+      <div class="presets" role="group" aria-label="载入示例">
+        <span class="presets-label">示例</span>
+        <button class="chip" id="load-bad" type="button">反面</button>
+        <button class="chip" id="load-rag" type="button">RAG bot</button>
+        <button class="chip" id="load-good" type="button">正面</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="field-label" for="system">
+        <span class="field-num">01</span>
+        <span class="field-name">system prompt</span>
+        <span class="field-hint">每次请求都会重复发送的那段</span>
+      </label>
+      <textarea id="system" class="mono" spellcheck="false" autocomplete="off"
+        aria-describedby="system-note"></textarea>
+      <p class="field-note" id="system-note">照着平时线上用的那份贴，带不带模板变量都行。</p>
+    </div>
+
+    <div class="field">
+      <label class="field-label" for="tools">
+        <span class="field-num">02</span>
+        <span class="field-name">tools</span>
+        <span class="field-hint">JSON 数组，可以留空</span>
+      </label>
+      <textarea id="tools" class="mono" spellcheck="false" autocomplete="off"></textarea>
+      <p class="field-note">工具的字段名、参数说明也会进前缀，同样会被缓存。</p>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label class="field-label" for="model">
+          <span class="field-num">03</span>
+          <span class="field-name">model</span>
+        </label>
+        <div class="select-wrap">
+          <select id="model"></select>
+        </div>
+        <p class="field-note">输入价，元 / 百万 tokens。</p>
+      </div>
+      <div class="field">
+        <label class="field-label" for="calls">
+          <span class="field-num">04</span>
+          <span class="field-name">calls / day</span>
+        </label>
+        <input id="calls" class="mono" type="text" inputmode="numeric" value="4000"
+               autocomplete="off" aria-describedby="calls-note">
+        <p class="field-note" id="calls-note">按天算，用来折算月账单。</p>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="run" class="btn btn-primary" type="button">开始体检</button>
+      <p class="kbd-hint">⌘ / Ctrl + Enter</p>
+    </div>
+
+    <div id="error" class="error-box" role="alert" hidden></div>
+  </section>
+
+  <!-- ── 右：结果 ────────────────────────────────────────────── -->
+  <section class="panel panel-result" aria-labelledby="result-title" aria-live="polite">
+    <div class="panel-head">
+      <h2 class="panel-title" id="result-title">体检结果</h2>
+      <span class="panel-hint" id="result-target">unstable-support-agent</span>
+    </div>
+
+    <div class="verdict">
+      <div class="gauge" id="gauge" data-grade="D">
+        <svg class="gauge-svg" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="gauge-track" cx="60" cy="60" r="52"></circle>
+          <circle class="gauge-fill" id="gauge-fill" cx="60" cy="60" r="52"></circle>
+        </svg>
+        <div class="gauge-center">
+          <span class="gauge-score" id="score">46</span>
+          <span class="gauge-denom">/ 100</span>
+        </div>
+      </div>
+
+      <div class="verdict-text">
+        <div class="grade-row">
+          <span class="grade" id="grade" data-grade="D">D</span>
+          <span class="grade-note">缓存友好度</span>
+        </div>
+        <p class="verdict-line" id="verdict-line">前缀基本没法复用，每来一次请求都像第一次见。</p>
+        <p class="verdict-counts" id="verdict-counts"><span class="c-error">4 严重</span><span class="c-zero">0 注意</span><span class="c-info">3 提示</span><span class="c-zero">4 条规则命中</span></p>
+      </div>
+    </div>
+
+    <div class="cost" id="cost">
+      <div class="cost-head">
+        <span class="cost-label">每月多付</span>
+        <span class="cost-value" id="cost-value">¥60.12</span>
+        <span class="cost-badge">估算</span>
+      </div>
+      <p class="cost-sub" id="cost-sub">每次调用多付 501 tokens · 每天 4,000 次 · DeepSeek-V4-Flash 输入 ¥1 / 百万 tokens</p>
+    </div>
+
+    <div class="findings-head">
+      <h3 id="findings-title">发现 7 处问题</h3>
+      <span class="findings-sort">按影响从大到小</span>
+    </div>
+    <ul class="findings" id="findings"></ul>
+
+    <p class="empty" id="empty" hidden>
+      <span class="empty-mark" aria-hidden="true">✓</span>
+      没发现会破坏缓存的地方，这个前缀可以放心缓存。
+    </p>
+  </section>
+
+</main>
+
+<footer class="site-foot">
+  <p class="foot-line">
+    <span class="pulse" aria-hidden="true"></span>
+    全部在浏览器里算完：没有后端，不发任何请求，贴进来的内容不会离开这台机器。
+  </p>
+  <p class="foot-line foot-mono">
+    同样的体检在终端里跑：<code>npx cache-lint examples/unstable-agent/agent.json</code>
+  </p>
+  <p class="foot-fine">
+    token 数是估算值（中文约 1 token/字，英文约 4 字符/token），用来判断量级，不替代真实账单。
+    规则、模型价目和打分算法都在 <code>cache-lint.js</code> 里，可以直接读。
+  </p>
+</footer>
+
+<noscript>
+  <p class="noscript">这个页面用 JavaScript 在本地算分，请在浏览器里打开 JavaScript 后重试。</p>
+</noscript>
+
+<script src="cache-lint.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
