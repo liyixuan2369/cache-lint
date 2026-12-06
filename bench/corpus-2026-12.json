@@ -1,0 +1,81 @@
+{
+  "corpus": "/home/user/.dsh/skills/system-prompts-archive/references/archive",
+  "files": 1982,
+  "classified": {
+    "prompt": 464,
+    "doc": 1518
+  },
+  "promptOnly": {
+    "files": 464,
+    "withFindings": 183,
+    "withErrors": 137,
+    "pctWithFindings": 39.4,
+    "pctWithErrors": 29.5,
+    "cacheBreaking": 137,
+    "pctCacheBreaking": 29.5,
+    "unstableTokenShare": 52.3
+  },
+  "filesWithFindings": 244,
+  "filesWithErrors": 179,
+  "pctWithFindings": 12.3,
+  "pctWithErrors": 9,
+  "medianPrefixTokens": 1590,
+  "findingsByRule": {
+    "cache/no-timestamp": 156,
+    "cost/huge-prefix": 106,
+    "cache/dynamic-context": 93,
+    "cache/retrieval-in-prefix": 35,
+    "cache/no-random-id": 25,
+    "cache/tool-order": 4
+  },
+  "findingsBySeverity": {
+    "error": 270,
+    "warn": 43,
+    "info": 106
+  },
+  "worstScores": [
+    {
+      "score": 25,
+      "findings": 5
+    },
+    {
+      "score": 25,
+      "findings": 4
+    },
+    {
+      "score": 25,
+      "findings": 7
+    },
+    {
+      "score": 25,
+      "findings": 6
+    },
+    {
+      "score": 25,
+      "findings": 4
+    },
+    {
+      "score": 28,
+      "findings": 3
+    },
+    {
+      "score": 49,
+      "findings": 3
+    },
+    {
+      "score": 49,
+      "findings": 3
+    },
+    {
+      "score": 49,
+      "findings": 3
+    },
+    {
+      "score": 49,
+      "findings": 3
+    }
+  ],
+  "method": "node scripts/bench-corpus.mjs <archive> --no-paths",
+  "tool": "cache-lint 0.1.0 (11 rules)",
+  "note": "Prompt-like files are classified by an opening heuristic (You are / 你是 / ## Role / <role> ...). Docs are scanned in file mode (code-level patterns only). No prompt text is included in this artefact."
+}

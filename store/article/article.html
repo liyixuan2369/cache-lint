@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我只改了一个 agent 的 5 行 prompt，每月 input 账单少了一截</title>
+<style>
+  :root{--bg:#ffffff;--fg:#1f2328;--dim:#59636e;--line:#d1d9e0;--code-bg:#f6f8fa;--accent:#1a7f37;--warn:#bc4c00}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.85 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+  .page{max-width:760px;margin:0 auto;padding:56px 24px 96px}
+  h1{font-size:30px;line-height:1.35;margin:0 0 20px;letter-spacing:-.3px}
+  h2{font-size:22px;margin:44px 0 14px;padding-top:22px;border-top:1px solid var(--line)}
+  h3{font-size:18px;margin:32px 0 12px}
+  p{margin:14px 0}
+  a{color:var(--accent)}
+  strong{font-weight:650}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;background:var(--code-bg);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  pre.code{background:#0d1117;color:#e6edf3;border-radius:10px;padding:18px 20px;overflow-x:auto;margin:18px 0;font-size:14px;line-height:1.7}
+  pre.code code{background:none;border:0;padding:0;color:inherit;font-size:inherit}
+  figure{margin:26px 0}
+  figure img{width:100%;display:block;border-radius:10px;border:1px solid var(--line)}
+  figcaption{color:var(--dim);font-size:13px;text-align:center;margin-top:10px}
+  blockquote{margin:22px 0;padding:4px 0 4px 18px;border-left:3px solid var(--line);color:var(--dim)}
+  hr{border:0;border-top:1px solid var(--line);margin:44px 0}
+  table{width:100%;border-collapse:collapse;margin:20px 0;font-size:15px}
+  th,td{border:1px solid var(--line);padding:9px 12px;text-align:left}
+  th{background:var(--code-bg);font-weight:600}
+  ul,ol{margin:14px 0;padding-left:24px}
+  li{margin:6px 0}
+  .footer-hint{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);color:var(--dim);font-size:13px}
+</style>
+</head>
+<body>
+<main class="page">
+<h1>我只改了一个 agent 的 5 行 prompt，每月 input 账单少了一截</h1>
+<blockquote>一个关于 prefix caching 的小实验：同一个 agent，只把「会变的东西」从 system prompt 挪进用户消息， 体检分数从 46 分（D）变成 94 分（A），预估浪费从 ¥60.12/月 变成 ¥0。 工具开源，命令都在文里，装完可复现。</blockquote>
+<hr>
+<h2>先说结论</h2>
+<p>很多人以为 prompt 缓存的命中率取决于模型厂商，其实它取决于你的 prompt 怎么写。</p>
+<p>模型厂商的 prefix caching 规则只有一句：<strong>只缓存从第一个字节开始、逐字节完全相同的连续前缀</strong>。 没有"部分命中"，只有"从头命中"。所以只要你在 system prompt 第 3 行写一句 <code>当前时间：2026-12-06 01:52:33</code>， 这一行之后的所有内容——包括后面几百个 token 的工具定义——每轮都要按全价重新计费。</p>
+<p>账单上不会标红这一项，它只会让 input 用量悄悄变高。</p>
+<hr>
+<h2>为什么会在第 3 行就断掉</h2>
+<figure><img src="images/fig-concept.png" alt="prefix caching 只认从头开始逐字节相同"><figcaption>prefix caching 只认从头开始逐字节相同</figcaption></figure>
+<p>同一个 agent 连发两次请求，除了时间和会话 ID，其余内容一字不改。但因为在第 3 行分叉了， <strong>可复用的部分只有最前面那几十个 token</strong>，后面整段（系统提示后半 + 工具定义）每次都重算。</p>
+<p>直观的后果：前缀 531 个 token，只有前 34 个是稳定的。你以为多花了 20 个 token，实际上多花了 500 个。</p>
+<hr>
+<h2>实测一：一个"正常书写"的客服 agent</h2>
+<p>这是一个很典型的跨境电商客服 agent：system prompt 里写了当前时间、会话 ID、请求 ID、用户信息， 后面跟三个工具定义（查订单、查物流、创建退款），日均 4000 次调用。</p>
+<figure><img src="images/fig-web.png" alt="体检结果：46 分 D，每月多付 ¥60.12"><figcaption>体检结果：46 分 D，每月多付 ¥60.12</figcaption></figure>
+<p>体检报告里有三样东西：</p>
+<ul><li><strong>501 tokens/call</strong>：从第 3 行时间戳到 prompt 结尾，共 501 个 token 每次都按全价重算；</li><li><strong>¥60.12 / 月</strong>：501 tokens × 日均 4000 次 × 30 天 × DeepSeek-V4-Flash 输入价 ¥1/百万 token；</li><li><strong>46 分 / D</strong>：4 条 error。评分按规则去重扣分，不是按出现次数。</li></ul>
+<p>明细长这样：</p>
+<pre class="code"><code>✖ 时间戳写进了可缓存前缀 [cache/no-timestamp]        system:3:6
+  &gt; 当前时间：2026-12-06 01:52:33            ≈ 501 tokens/call
+✖ 每次请求的用户/租户上下文混进了前缀 [cache/dynamic-context]  system:4:7
+  &gt; 会话 ID：{{session_id}}                  ≈ 496 tokens/call
+✖ …                                          system:5:7  &gt; 请求 ID  ≈ 488 tokens/call
+✖ …                                          system:6:16 &gt; 用户/租户 ≈ 481 tokens/call</code></pre>
+<p>注意每条 finding 的 <code>≈ N tokens/call</code>：<strong>它不是"这一行有多少 token"，而是"这一行让后面多少 token 失效"</strong>。 所以时间戳那一条是 501，而不是 12。</p>
+<hr>
+<h2>实测二：把 5 行动态值挪进用户消息</h2>
+<p>改动只有三处，业务逻辑一个字没动：</p>
+<ol><li>从 system prompt 里删掉那 5 行（当前时间、会话 ID、请求 ID、用户身份、追踪号）；</li><li>加一句「当前时间、会话 ID、请求 ID、用户身份会在用户消息中提供，请不要假设」；</li><li>把这 5 个值挪到第一条 user 消息开头。</li></ol>
+<figure><img src="images/fig-after.png" alt="改完之后：94 分 A，每月浪费 ¥0"><figcaption>改完之后：94 分 A，每月浪费 ¥0</figcaption></figure>
+<p><strong>46 分 / D、¥60.12 一月 → 94 分 / A、¥0。</strong> 剩下 3 条是 info 级（工具定义顺序、schema 描述），不影响缓存，可以慢慢改。</p>
+<p>同一个模型、同样的工具、同样的业务，只是把"会变的东西"从「前缀里」挪到了「前缀之后」。</p>
+<hr>
+<h2>实测三：抓两次真实请求，直接量出稳定前缀</h2>
+<p>如果你手上有真实的请求 payload（OpenAI / Anthropic / AI Ping 格式都行），可以不用推理，直接测：</p>
+<pre class="code lang-bash"><code>cache-lint --diff request-1.json request-2.json</code></pre>
+<figure><img src="images/fig-diff.png" alt="两次请求对比：前缀只有 6% 是稳定的"><figcaption>两次请求对比：前缀只有 6% 是稳定的</figcaption></figure>
+<p>两条请求只差 1 秒和 1 个 trace id，公共前缀只剩 <strong>6%</strong>（34/531 tokens），分歧出现在第 3 行。</p>
+<hr>
+<h2>实测四：有线上日志就更好，能算出"缓存天花板"</h2>
+<p>两条快照只能告诉你"这两次差在哪"，回答不了"我这套流量最多能命中多少"。给一份请求日志（每行一条请求体）就行：</p>
+<pre class="code lang-bash"><code>cache-lint requests.jsonl</code></pre>
+<figure><img src="images/fig-log.png" alt="20 条真实日志：缓存天花板 12%"><figcaption>20 条真实日志：缓存天花板 12%</figcaption></figure>
+<p>20 条请求、缓存天花板 <strong>12%</strong>、相邻请求稳定度中位 13%。 意思是：<strong>即使 provider 完全配合、你的代码一行不改，也只有 12% 的 token 有资格命中缓存</strong>， 剩下 88% 永远在按全价跑。这种 workload 光靠"换更便宜的模型"是救不回来的。</p>
+<hr>
+<h2>这不是个别现象</h2>
+<p>我拿公开存档里的 Agent 系统提示词跑了一遍静态扫描（4 个公开仓库、1982 个 markdown/txt 文件， 其中 464 份可以判定为系统提示词文本）：</p>
+<figure><img src="images/fig-corpus.png" alt="公开语料扫描：29.5% 命中"><figcaption>公开语料扫描：29.5% 命中</figcaption></figure>
+<ul><li>464 份里 <strong>137 份（29.5%）</strong> 至少含有一处「会让前缀每轮变化」的写法；</li><li>剩下七成没有这类问题——所以这既不是普遍灾难，也绝不是个别案例；</li><li>命中最多的是时间戳（156 处），其次是大前缀、动态上下文、RAG 检索片段（35 处）、随机 ID。</li></ul>
+<p>口径要说清楚：这是<strong>静态扫描</strong>，检测的是"文本里是否存在会让前缀逐请求变化的写法"， 不是实测缓存命中率（那需要同一 Agent 的真实请求）。存档里有些日期是历史文本，静态扫描会误报， 这是这套方法刻意接受的代价。</p>
+<hr>
+<h2>三种自查方式</h2>
+<table><thead><tr><th>场景</th><th>命令</th></tr></thead><tbody><tr><td>手上有一份 agent 配置 / 请求快照</td><td><code>cache-lint agent.json</code></td></tr><tr><td>有两次真实请求</td><td><code>cache-lint --diff a.json b.json</code></td></tr><tr><td>有线上日志</td><td><code>cache-lint requests.jsonl</code></td></tr><tr><td>想在 CI 里拦住</td><td><code>cache-lint . --markdown --fail-on error</code></td></tr></tbody></table>
+<p>也可以完全不安装，在浏览器里贴 prompt 直接看：</p>
+<figure><img src="images/fig-web.png" alt="浏览器试用页：纯前端，不上传任何内容"><figcaption>浏览器试用页：纯前端，不上传任何内容</figcaption></figure>
+<p>（纯前端计算，prompt 不出你的浏览器；价格表内置 AI Ping 132 个模型的输入单价。）</p>
+<hr>
+<h2>工具信息</h2>
+<ul><li>项目名：<strong>cache-lint</strong>（开源，MIT）</li><li>仓库：<strong>https://github.com/liyixuan2369/cache-lint</strong></li><li>在线试用（纯前端，不上传 prompt）：<strong>https://liyixuan2369.github.io/cache-lint/</strong></li><li>形态：零依赖 Node CLI（Node ≥ 20）+ 浏览器试用页 + GitHub Action</li><li>能力：12 条规则，覆盖时间戳、动态上下文、签名 URL、无序迭代、多 system 消息、RAG 检索片段、</li></ul>
+<p>超大前缀、工具 schema 质量；输出评分 / 每条例子的 token 影响 / 月度金额 / SVG 徽章</p>
+<ul><li>它只做诊断，不代理请求、不上传任何 prompt、不需要 API key</li></ul>
+<p>一条命令看效果：</p>
+<pre class="code lang-bash"><code>npx cache-lint ./agent.json</code></pre>
+<p>如果你的 agent 也在 system prompt 里写了时间、会话 ID、用户信息， 把它挪到用户消息里，再跑一次——大概率你会看到和上面一样的数字。</p>
+<hr>
+<p>*附：本文所有数字都可用仓库内示例复现（<code>examples/before-fix.json</code> → <code>examples/after-fix.json</code>、 <code>examples/diff/</code>、<code>examples/request-log.jsonl</code>），语料扫描脚本为 <code>scripts/bench-corpus.mjs</code>。*</p>
+<p class="footer-hint">本文由 cache-lint 的示例直接生成，数字均可复现。</p>
+</main>
+</body>
+</html>

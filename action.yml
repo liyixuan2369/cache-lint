@@ -1,0 +1,107 @@
+name: cache-lint
+description: >-
+  Lint an agent snapshot (or a directory of prompts) for prefix-cache killers and
+  post the estimated monthly waste as a job summary.
+author: cache-lint contributors
+
+branding:
+  icon: zap
+  color: yellow
+
+inputs:
+  path:
+    description: File or directory to lint. Defaults to the whole repository.
+    required: false
+    default: .
+  min-score:
+    description: Fail the step when the score is below this value (0-100). Empty disables the gate.
+    required: false
+    default: ''
+  fail-on:
+    description: Fail the step when a finding at least this severe exists (error|warn|info|none).
+    required: false
+    default: 'none'
+  model:
+    description: Model id from the AI Ping price table, used for the cost estimate.
+    required: false
+    default: ''
+  calls:
+    description: Requests per day, used for the cost estimate.
+    required: false
+    default: ''
+  markdown-out:
+    description: >-
+      Path for the Markdown report, relative to the workspace. The report is always
+      appended to $GITHUB_STEP_SUMMARY; set this to also keep it as a file.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Resolve the CLI entry point
+      id: cli
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        # npm releases include dist/; a git-tag checkout does not (dist/ is git-ignored).
+        if [ -f "$ACTION_PATH/dist/cli.js" ]; then
+          echo "entry=$ACTION_PATH/dist/cli.js" >> "$GITHUB_OUTPUT"
+        else
+          echo "entry=" >> "$GITHUB_OUTPUT"
+          version=$(node -p "require('$ACTION_PATH/package.json').version" 2>/dev/null || echo latest)
+          echo "fallback=cache-lint@$version" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Lint prompt prefix
+      shell: bash
+      env:
+        ENTRY: ${{ steps.cli.outputs.entry }}
+        FALLBACK: ${{ steps.cli.outputs.fallback }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_CALLS: ${{ inputs.calls }}
+        INPUT_MARKDOWN_OUT: ${{ inputs.markdown-out }}
+      run: |
+        set -euo pipefail
+
+        if [ -n "$ENTRY" ]; then
+          cli=(node "$ENTRY")
+        else
+          echo "::notice::dist/cli.js is not in this action checkout; running ${FALLBACK} instead."
+          cli=(npx --yes "$FALLBACK")
+        fi
+
+        args=("$INPUT_PATH" --markdown)
+        [ -n "$INPUT_MODEL" ] && args+=(--model "$INPUT_MODEL")
+        [ -n "$INPUT_CALLS" ] && args+=(--calls "$INPUT_CALLS")
+        [ -n "$INPUT_FAIL_ON" ] && args+=(--fail-on "$INPUT_FAIL_ON")
+        [ -n "$INPUT_MIN_SCORE" ] && args+=(--min-score "$INPUT_MIN_SCORE")
+
+        report="$RUNNER_TEMP/cache-lint-report.md"
+        set +e
+        "${cli[@]}" "${args[@]}" > "$report"
+        status=$?
+        set -e
+
+        cat "$report"
+        # Keep the summary readable when the lint step fails: write it before exiting.
+        cat "$report" >> "$GITHUB_STEP_SUMMARY"
+
+        if [ -n "$INPUT_MARKDOWN_OUT" ]; then
+          mkdir -p "$(dirname "$INPUT_MARKDOWN_OUT")"
+          cp "$report" "$INPUT_MARKDOWN_OUT"
+          echo "report written to $INPUT_MARKDOWN_OUT"
+        fi
+
+        echo "exit code: $status"
+        exit "$status"

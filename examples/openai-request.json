@@ -1,0 +1,51 @@
+{
+  "model": "Qwen3.8-Max",
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful assistant.\nToday is 2026-12-06.\nSession: sess_9f2b71c4a1."
+    },
+    {
+      "role": "user",
+      "content": "帮我查一下订单 A1002 的物流"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "search_orders",
+        "description": "Search orders by id",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_logistics",
+        "description": "Get logistics trace",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "order_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "order_id"
+          ]
+        }
+      }
+    }
+  ]
+}

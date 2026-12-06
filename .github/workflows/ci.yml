@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '22', '24']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # The lockfile is committed, so `npm ci` is the fast path. It is allowed to fail:
+      # the build and the tests only need TypeScript, and every runtime dependency is a
+      # Node built-in. The next step falls back to running tsc straight from npx.
+      - name: Install dev dependencies
+        id: deps
+        continue-on-error: true
+        run: npm ci --no-audit --no-fund
+
+      - name: Build (tsc from node_modules)
+        if: steps.deps.outcome == 'success'
+        run: node scripts/build.mjs
+
+      - name: Build (fallback, tsc via npx)
+        if: steps.deps.outcome != 'success'
+        run: |
+          npx --yes -p typescript@5.9.2 tsc -p tsconfig.build.json
+          node scripts/copy-assets.mjs
+
+      - name: Check the build produced a runnable CLI and the price table
+        run: |
+          test -f dist/cli.js
+          test -f dist/cost/prices.json
+          node dist/cli.js --list-rules | wc -l
+
+      - name: Test
+        run: node --test
+
+      - name: Smoke test the built CLI
+        run: |
+          node dist/cli.js --version
+          node dist/cli.js examples/unstable-agent/agent.json --no-color
+          node dist/cli.js --diff examples/diff/before.json examples/diff/after.json --no-color
+
+      - name: Verify the npm package runs after install
+        run: bash scripts/verify-pack.sh
+
+  web:
+    name: web bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dev dependencies
+        continue-on-error: true
+        run: npm ci --no-audit --no-fund
+      - name: Build the browser demo
+        run: node scripts/build-web.mjs
+      - name: Check the bundle exists
+        run: test -s web/cache-lint.js
